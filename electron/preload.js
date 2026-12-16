@@ -1,0 +1,98 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld(
+  'mythweave',
+  Object.freeze({
+    projects: Object.freeze({
+      list: () => ipcRenderer.invoke('projects:list'),
+      create: (input) => ipcRenderer.invoke('projects:create', input),
+      update: (input) => ipcRenderer.invoke('projects:update', input),
+      delete: (input) => ipcRenderer.invoke('projects:delete', input),
+      overview: (input) => ipcRenderer.invoke('projects:overview', input),
+    }),
+    entities: Object.freeze({
+      list: (filter) => ipcRenderer.invoke('entities:list', filter),
+      save: (input) => ipcRenderer.invoke('entities:save', input),
+      archive: (input) => ipcRenderer.invoke('entities:archive', input),
+      restore: (input) => ipcRenderer.invoke('entities:restore', input),
+      history: (input) => ipcRenderer.invoke('entities:history', input),
+    }),
+    relationships: Object.freeze({
+      list: (input) => ipcRenderer.invoke('relationships:list', input),
+      save: (input) => ipcRenderer.invoke('relationships:save', input),
+      remove: (input) => ipcRenderer.invoke('relationships:delete', input),
+    }),
+    tags: Object.freeze({
+      list: (input) => ipcRenderer.invoke('tags:list', input),
+    }),
+    graph: Object.freeze({
+      load: (input) => ipcRenderer.invoke('graph:load', input),
+    }),
+    timeline: Object.freeze({
+      events: (input) => ipcRenderer.invoke('timeline:events', input),
+      saveEvent: (input) => ipcRenderer.invoke('timeline:save-event', input),
+      archiveEvent: (input) => ipcRenderer.invoke('timeline:archive-event', input),
+      constraints: (input) => ipcRenderer.invoke('timeline:constraints', input),
+      saveConstraint: (input) => ipcRenderer.invoke('timeline:save-constraint', input),
+      deleteConstraint: (input) => ipcRenderer.invoke('timeline:delete-constraint', input),
+      check: (input) => ipcRenderer.invoke('timeline:check', input),
+    }),
+    knowledge: Object.freeze({
+      claims: (input) => ipcRenderer.invoke('knowledge:claims', input),
+      saveClaim: (input) => ipcRenderer.invoke('knowledge:save-claim', input),
+      archiveClaim: (input) => ipcRenderer.invoke('knowledge:archive-claim', input),
+      saveState: (input) => ipcRenderer.invoke('knowledge:save-state', input),
+      deleteState: (input) => ipcRenderer.invoke('knowledge:delete-state', input),
+      inspect: (input) => ipcRenderer.invoke('knowledge:inspect', input),
+    }),
+    threads: Object.freeze({
+      list: (input) => ipcRenderer.invoke('threads:list', input),
+      save: (input) => ipcRenderer.invoke('threads:save', input),
+      archive: (input) => ipcRenderer.invoke('threads:archive', input),
+      links: (input) => ipcRenderer.invoke('threads:links', input),
+      saveLink: (input) => ipcRenderer.invoke('threads:save-link', input),
+      deleteLink: (input) => ipcRenderer.invoke('threads:delete-link', input),
+    }),
+    arcs: Object.freeze({
+      states: (input) => ipcRenderer.invoke('arcs:states', input),
+      saveState: (input) => ipcRenderer.invoke('arcs:save-state', input),
+      deleteState: (input) => ipcRenderer.invoke('arcs:delete-state', input),
+    }),
+    narrative: Object.freeze({
+      integrity: (input) => ipcRenderer.invoke('narrative:integrity', input),
+      impact: (input) => ipcRenderer.invoke('narrative:impact', input),
+    }),
+    writing: Object.freeze({
+      chapters: (input) => ipcRenderer.invoke('writing:chapters', input),
+      createChapter: (input) => ipcRenderer.invoke('writing:create-chapter', input),
+      updateChapter: (input) => ipcRenderer.invoke('writing:update-chapter', input),
+      archiveChapter: (input) => ipcRenderer.invoke('writing:archive-chapter', input),
+      scenes: (input) => ipcRenderer.invoke('writing:scenes', input),
+      createScene: (input) => ipcRenderer.invoke('writing:create-scene', input),
+      updateScene: (input) => ipcRenderer.invoke('writing:update-scene', input),
+      archiveScene: (input) => ipcRenderer.invoke('writing:archive-scene', input),
+      getScene: (input) => ipcRenderer.invoke('writing:get-scene', input),
+      saveScene: (input) => ipcRenderer.invoke('writing:save-scene', input),
+      stageRecovery: (input) => ipcRenderer.invoke('writing:stage-recovery', input),
+      flushRecoverySync: (input) => ipcRenderer.sendSync('writing:flush-recovery', input),
+      discardRecovery: (input) => ipcRenderer.invoke('writing:discard-recovery', input),
+      snapshots: (input) => ipcRenderer.invoke('writing:snapshots', input),
+      restoreSnapshot: (input) => ipcRenderer.invoke('writing:restore-snapshot', input),
+      backlinks: (input) => ipcRenderer.invoke('writing:backlinks', input),
+      dependencies: (input) => ipcRenderer.invoke('writing:dependencies', input),
+      saveDependency: (input) => ipcRenderer.invoke('writing:save-dependency', input),
+      deleteDependency: (input) => ipcRenderer.invoke('writing:delete-dependency', input),
+      goal: (input) => ipcRenderer.invoke('writing:goal', input),
+      setGoal: (input) => ipcRenderer.invoke('writing:set-goal', input),
+      export: (input) => ipcRenderer.invoke('writing:export', input),
+    }),
+    backup: Object.freeze({
+      create: () => ipcRenderer.invoke('backup:create'),
+      integrity: () => ipcRenderer.invoke('backup:integrity'),
+      restore: () => ipcRenderer.invoke('backup:restore'),
+    }),
+    app: Object.freeze({
+      version: () => ipcRenderer.invoke('app:version'),
+    }),
+  }),
+);

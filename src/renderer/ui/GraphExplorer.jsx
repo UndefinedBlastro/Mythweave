@@ -1,0 +1,370 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import cytoscape from 'cytoscape';
+import { Network, Search, Maximize2, RefreshCw, Link2, RotateCcw, ArrowUpRight, X } from 'lucide-react';
+import { formatIpcError, humanize } from './components/formatters.js';
+
+const palette = {
+  character: '#d2b273',
+  location: '#9caf8e',
+  faction: '#bc9dc9',
+  event: '#dc9779',
+  world_rule: '#81b4b4',
+  object: '#d4b77f',
+  culture: '#b99a79',
+  religion: '#a9a0d0',
+  lore: '#8997aa',
+};
+
+function readGraphTheme() {
+  const styles = getComputedStyle(document.documentElement);
+  return {
+    labelBg: styles.getPropertyValue('--graph-label-bg').trim() || '#152119',
+    labelText: styles.getPropertyValue('--graph-label-text').trim() || '#ecefe6',
+    edgeLabel: styles.getPropertyValue('--graph-edge-label').trim() || '#bcc3b4',
+    edgeLine: styles.getPropertyValue('--graph-edge-line').trim() || '#5b6d5e',
+    nodeBorder: styles.getPropertyValue('--graph-node-border').trim() || '#1e2f23',
+    accent: styles.getPropertyValue('--accent').trim() || '#c58662',
+  };
+}
+
+export default function GraphExplorer({ project, onOpenEntity }) {
+  const container = useRef(null);
+  const cy = useRef(null);
+
+  const [nodes, setNodes] = useState([]);
+  const [edges, setEdges] = useState([]);
+  const [focus, setFocus] = useState(null);
+  const [selected, setSelected] = useState(null);
+  const [query, setQuery] = useState('');
+  const [entities, setEntities] = useState([]);
+  const [connectTarget, setConnectTarget] = useState('');
+  const [relation, setRelation] = useState('knows');
+  const [message, setMessage] = useState({ text: '', ok: false });
+
+  const load = useCallback(
+    async (id) => {
+      try {
+        const data = await window.mythweave.graph.load({ projectId: project.id, focusId: id || undefined });
+        setNodes(data.nodes);
+        setEdges(data.edges);
+        setFocus(id || null);
+      } catch (e) {
+        setMessage({ text: formatIpcError(e, 'Could not load graph data.'), ok: false });
+      }
+    },
+    [project.id],
+  );
+
+  useEffect(() => {
+    window.mythweave.entities
+      .list({ projectId: project.id })
+      .then(setEntities)
+      .catch((e) => setMessage({ text: formatIpcError(e, 'Could not load entities.'), ok: false }));
+    load();
+  }, [project.id, load]);
+
+  const applyGraphStyle = useCallback((instance) => {
+    if (!instance) return;
+    const theme = readGraphTheme();
+    instance.style([
+      {
+        selector: 'node',
+        style: {
+          'background-color': (el) => palette[el.data('type')] || '#b3aa91',
+          label: 'data(label)',
+          color: theme.labelText,
+          'font-size': 11,
+          'font-family': 'system-ui, sans-serif',
+          'text-wrap': 'wrap',
+          'text-max-width': 110,
+          'text-valign': 'bottom',
+          'text-margin-y': 8,
+          'text-background-color': theme.labelBg,
+          'text-background-opacity': 0.85,
+          'text-background-padding': 2,
+          width: 34,
+          height: 34,
+          'border-width': 1.5,
+          'border-color': theme.nodeBorder,
+        },
+      },
+      {
+        selector: 'node:selected',
+        style: {
+          'border-width': 3,
+          'border-color': theme.accent,
+          'overlay-opacity': 0,
+        },
+      },
+      {
+        selector: 'edge',
+        style: {
+          width: 1.6,
+          'line-color': theme.edgeLine,
+          'target-arrow-color': theme.edgeLine,
+          'target-arrow-shape': (el) => (el.data('directed') ? 'triangle' : 'none'),
+          'curve-style': 'bezier',
+          label: 'data(label)',
+          'font-size': 9,
+          color: theme.edgeLabel,
+          'text-background-color': theme.labelBg,
+          'text-background-opacity': 0.9,
+          'text-background-padding': 2,
+        },
+      },
+      {
+        selector: ':selected',
+        style: {
+          'overlay-color': theme.accent,
+          'overlay-opacity': 0.14,
+        },
+      },
+    ]);
+  }, []);
+
+  useEffect(() => {
+    if (!container.current) return undefined;
+    const elements = [
+      ...nodes.map((n) => ({ data: { id: n.id, label: n.name, type: n.type, summary: n.summary } })),
+      ...edges.map((e) => ({
+        data: { id: e.id, source: e.source_id, target: e.target_id, label: e.type, directed: e.directed },
+      })),
+    ];
+    if (cy.current) {
+      cy.current.destroy();
+      cy.current = null;
+    }
+
+    const instance = cytoscape({
+      container: container.current,
+      elements,
+      layout: { name: 'cose', animate: false, fit: true, padding: 45, nodeRepulsion: 6500, idealEdgeLength: 115 },
+      minZoom: 0.25,
+      maxZoom: 2,
+      wheelSensitivity: 0.18,
+    });
+    applyGraphStyle(instance);
+    instance.on('tap', 'node', (event) => {
+      const n = event.target;
+      setSelected({ id: n.id(), name: n.data('label'), type: n.data('type'), summary: n.data('summary') });
+      setConnectTarget('');
+    });
+    cy.current = instance;
+
+    const observer = new ResizeObserver(() => {
+      instance.resize();
+    });
+    observer.observe(container.current);
+
+    const themeObserver = new MutationObserver(() => applyGraphStyle(instance));
+    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'style'] });
+
+    return () => {
+      observer.disconnect();
+      themeObserver.disconnect();
+      instance.destroy();
+      cy.current = null;
+    };
+  }, [nodes, edges, applyGraphStyle]);
+
+  const matched = useMemo(
+    () => (query.trim() ? nodes.filter((n) => n.name.toLowerCase().includes(query.toLowerCase())) : []),
+    [nodes, query],
+  );
+
+  const selectedEdges = useMemo(() => {
+    if (!selected) return [];
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    return edges
+      .filter((e) => e.source_id === selected.id || e.target_id === selected.id)
+      .map((e) => {
+        const otherId = e.source_id === selected.id ? e.target_id : e.source_id;
+        return {
+          id: e.id,
+          type: e.type,
+          arrow: e.directed ? (e.source_id === selected.id ? '→' : '←') : '↔',
+          otherName: byId.get(otherId)?.name || 'Entry',
+        };
+      });
+  }, [selected, edges, nodes]);
+
+  function focusNode(id) {
+    setSelected(nodes.find((n) => n.id === id) || null);
+    load(id);
+  }
+
+  async function connect(e) {
+    e.preventDefault();
+    if (!selected || !connectTarget) return;
+    try {
+      await window.mythweave.relationships.save({
+        projectId: project.id,
+        sourceId: selected.id,
+        targetId: connectTarget,
+        type: relation,
+        description: '',
+        directed: true,
+      });
+      setConnectTarget('');
+      await load(selected.id);
+      setMessage({ text: 'Connection saved.', ok: true });
+    } catch (error) {
+      setMessage({ text: formatIpcError(error, 'Could not save connection.'), ok: false });
+    }
+  }
+
+  return (
+    <div className="graph-page">
+      <header className="module-header">
+        <div>
+          <div className="eyebrow">Narrative Connections</div>
+          <h1>Graph explorer</h1>
+          <p>Explore the relationships and connections in your project.</p>
+        </div>
+        <button type="button" className="subtle-button" onClick={() => load(focus)}>
+          <RefreshCw size={14} /> Refresh
+        </button>
+      </header>
+
+      <div className="graph-toolbar">
+        <label className="module-search">
+          <Search size={15} />
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find a node in this view" />
+          {query && matched.length > 0 && (
+            <select aria-label="Search results" onChange={(e) => e.target.value && focusNode(e.target.value)} value="">
+              <option value="">{matched.length} found</option>
+              {matched.map((n) => (
+                <option key={n.id} value={n.id}>
+                  {n.name}
+                </option>
+              ))}
+            </select>
+          )}
+        </label>
+        <span className="graph-scope">
+          {focus ? 'Focused neighborhood · up to 2 connections' : 'Recent entries · up to 60 nodes'}
+        </span>
+        {focus && (
+          <button type="button" className="subtle-button" onClick={() => load(null)}>
+            <RotateCcw size={14} /> Recent view
+          </button>
+        )}
+        <button type="button" className="subtle-button" onClick={() => cy.current?.fit(undefined, 45)}>
+          <Maximize2 size={14} /> Fit view
+        </button>
+      </div>
+
+      <div className="graph-layout">
+        <div className="graph-canvas-wrap">
+          <div className="graph-legend">
+            {Object.entries(palette)
+              .slice(0, 7)
+              .map(([type, color]) => (
+                <span key={type}>
+                  <i style={{ background: color }} />
+                  {humanize(type)}
+                </span>
+              ))}
+          </div>
+          <div className="cy-canvas" ref={container}>
+            {!nodes.length && (
+              <div className="graph-empty">
+                <Network size={24} />
+                <b>No connected world yet</b>
+                <p>Add World Bible entries and connect them to see the story structure emerge.</p>
+              </div>
+            )}
+          </div>
+          <div className="graph-count">
+            {nodes.length} {nodes.length === 1 ? 'node' : 'nodes'} <span>·</span> {edges.length}{' '}
+            {edges.length === 1 ? 'connection' : 'connections'}
+          </div>
+        </div>
+
+        <aside className="graph-inspector">
+          {selected ? (
+            <>
+              <span className="detail-kind">{humanize(selected.type)}</span>
+              <h2>{selected.name}</h2>
+              <p className="inspector-summary">{selected.summary || 'No summary added yet.'}</p>
+              <div className="inspector-actions">
+                <button type="button" className="subtle-button" onClick={() => load(selected.id)}>
+                  <Network size={14} /> Focus neighborhood
+                </button>
+                {onOpenEntity && (
+                  <button type="button" className="quiet-button" onClick={() => onOpenEntity(selected.id)}>
+                    <ArrowUpRight size={14} /> Open entry
+                  </button>
+                )}
+              </div>
+
+              {selectedEdges.length > 0 && (
+                <>
+                  <div className="inspector-divider" />
+                  <h3>Connections ({selectedEdges.length})</h3>
+                  <div className="graph-connections-list">
+                    {selectedEdges.map((edge) => (
+                      <div key={edge.id} className="graph-connection-chip">
+                        <span>
+                          <b>{edge.type}</b> {edge.arrow} {edge.otherName}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+
+              <div className="inspector-divider" />
+              <h3>
+                <Link2 size={14} /> Create a connection
+              </h3>
+              <form className="graph-connect" onSubmit={connect}>
+                <select value={connectTarget} onChange={(e) => setConnectTarget(e.target.value)} required>
+                  <option value="">Connect to…</option>
+                  {entities
+                    .filter((e) => e.id !== selected.id)
+                    .map((e) => (
+                      <option key={e.id} value={e.id}>
+                        {e.name} · {humanize(e.type)}
+                      </option>
+                    ))}
+                </select>
+                <input
+                  required
+                  value={relation}
+                  onChange={(e) => setRelation(e.target.value)}
+                  maxLength={80}
+                  placeholder="Connection type"
+                />
+                <button type="submit" className="primary-button" disabled={!connectTarget}>
+                  <Link2 size={14} /> Save connection
+                </button>
+              </form>
+            </>
+          ) : (
+            <div className="inspector-placeholder">
+              <b>Choose a node</b>
+              <p>Select any node to inspect it and grow a focused neighborhood.</p>
+            </div>
+          )}
+          <div className="graph-hint">
+            <b>Reading this graph</b>
+            <p>
+              Nodes are lore entries. Lines show recorded relationships; arrows mark directed connections. Use “Focus neighborhood” to
+              expand around a selected entry.
+            </p>
+          </div>
+        </aside>
+      </div>
+
+      {message.text && (
+        <div role={message.ok ? 'status' : 'alert'} className={`graph-message ${message.ok ? 'ok' : ''}`}>
+          <span>{message.text}</span>
+          <button type="button" aria-label="Dismiss message" onClick={() => setMessage({ text: '', ok: false })}>
+            <X size={13} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

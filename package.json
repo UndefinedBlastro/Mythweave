@@ -1,0 +1,75 @@
+{
+  "name": "mythweave",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A local-first narrative operating system",
+  "main": "electron/main.js",
+  "scripts": {
+    "dev": "node scripts/prepare-electron-native.cjs && concurrently -k \"vite\" \"wait-on tcp:5173 && electron .\"",
+    "build": "node scripts/prepare-electron-native.cjs && node scripts/make-app-icon.cjs && vite build && electron-builder",
+    "build:renderer": "vite build",
+    "start": "node scripts/prepare-electron-native.cjs && electron .",
+    "rebuild:native": "node scripts/prepare-electron-native.cjs --force",
+    "test": "node scripts/run-tests.cjs run",
+    "test:watch": "node scripts/run-tests.cjs"
+  },
+  "dependencies": {
+    "@tiptap/core": "^3.32.0",
+    "@tiptap/extension-link": "^3.32.0",
+    "@tiptap/extension-placeholder": "^3.32.0",
+    "@tiptap/react": "^3.32.0",
+    "@tiptap/starter-kit": "^3.32.0",
+    "better-sqlite3": "^12.4.1",
+    "cytoscape": "^3.30.4",
+    "lucide-react": "^0.468.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@electron/rebuild": "^4.2.1",
+    "@testing-library/jest-dom": "^6.6.3",
+    "@testing-library/react": "^16.1.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.2",
+    "electron": "^44.9.3",
+    "electron-builder": "^26.18.0",
+    "jsdom": "^25.0.1",
+    "vite": "^6.0.5",
+    "vitest": "^5.0.5",
+    "wait-on": "^8.0.1"
+  },
+  "build": {
+    "appId": "studio.mythweave.app",
+    "productName": "Mythweave",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "electron/**",
+      "assets/**",
+      "package.json"
+    ],
+    "asar": true,
+    "npmRebuild": true,
+    "win": {
+      "icon": "assets/mythweave.ico",
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "signAndEditExecutable": false
+    },
+    "portable": {
+      "artifactName": "Mythweave-Portable-${version}.exe"
+    }
+  },
+  "allowScripts": {
+    "better-sqlite3@12.11.1": true,
+    "esbuild@0.25.12": true,
+    "electron-winstaller@5.4.0": true,
+    "electron@44.9.3": true
+  }
+}
+
