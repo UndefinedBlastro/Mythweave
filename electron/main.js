@@ -1,4 +1,4 @@
-﻿const { app, BrowserWindow, ipcMain, dialog, session } = require('electron');
+﻿const { app, BrowserWindow, ipcMain, dialog, session, Menu } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
@@ -13,6 +13,7 @@ function createWindow() {
     height: 920,
     minWidth: 640,
     minHeight: 540,
+    autoHideMenuBar: true,
     backgroundColor: '#101817',
     title: 'Mythweave',
     icon: path.join(__dirname, '../assets/mythweave.ico'),
@@ -147,6 +148,28 @@ app.whenReady().then(() => {
       await fs.promises.unlink(stagedPath).catch(() => {});
       throw error;
     }
+  }
+
+  if (app.isPackaged) {
+    const template = [
+      {
+        label: 'Edit',
+        submenu: [
+          { role: 'undo' },
+          { role: 'redo' },
+          { type: 'separator' },
+          { role: 'cut' },
+          { role: 'copy' },
+          { role: 'paste' },
+          { role: 'selectAll' },
+        ],
+      },
+      {
+        label: 'View',
+        submenu: [{ role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }],
+      },
+    ];
+    Menu.setApplicationMenu(Menu.buildFromTemplate(template));
   }
 
   registerIpc({ ipcMain, db, dialog, app, restoreDatabase, databasePath });

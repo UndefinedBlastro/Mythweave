@@ -137,4 +137,20 @@ describe('Narrative intelligence', () => {
     expect(() => narrative.saveEvent(event(projectId, 'Crossed boundary', 1, { participants: [{ entityId: foreign.id }] }))).toThrow(/this project/);
     db.close();
   });
+
+  it('exposes linkId on broken thread links so stale links can be cleaned up', () => {
+    const { db, narrative } = setup();
+    const clue = narrative.saveThread({ projectId, type: 'clue', title: 'Broken clue' });
+    const payoff = narrative.saveThread({ projectId, type: 'payoff', title: 'Archived payoff' });
+    const link = narrative.saveThreadLink({ projectId, sourceThreadId: clue.id, targetThreadId: payoff.id, type: 'pays_off' });
+    narrative.archiveThread({ projectId, id: payoff.id });
+
+    const broken = narrative.integrity({ projectId }).find((i) => i.kind === 'broken_thread_link');
+    expect(broken).toBeDefined();
+    expect(broken.linkId).toBe(link.id);
+
+    narrative.deleteThreadLink({ projectId, id: broken.linkId });
+    expect(narrative.integrity({ projectId }).some((i) => i.kind === 'broken_thread_link')).toBe(false);
+    db.close();
+  });
 });

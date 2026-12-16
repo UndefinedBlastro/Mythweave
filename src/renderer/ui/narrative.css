@@ -852,20 +852,6 @@
   font-size: var(--text-xs);
 }
 
-.narrative-notice {
-  position: fixed;
-  right: 22px;
-  bottom: 22px;
-  z-index: 30;
-  padding: 10px 15px;
-  border: 1px solid var(--status-success-border);
-  border-radius: var(--radius-md);
-  background: var(--status-success-bg);
-  color: var(--status-success);
-  font-size: var(--text-sm);
-  box-shadow: var(--shadow-md);
-}
-
 @media (max-width: 1120px) {
   .narrative-page {
     padding: 22px 18px;

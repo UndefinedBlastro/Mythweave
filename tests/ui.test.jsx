@@ -5,6 +5,7 @@ import App from '../src/renderer/ui/App.jsx';
 import WorldBible from '../src/renderer/ui/WorldBible.jsx';
 import NarrativeStudio from '../src/renderer/ui/NarrativeStudio.jsx';
 import WritingStudio from '../src/renderer/ui/WritingStudio.jsx';
+import { contrastTextForHex } from '../src/renderer/ui/components/formatters.js';
 
 function buildMockApi() {
   const project = {
@@ -225,6 +226,37 @@ describe('Mythweave UI flows & accessibility', () => {
       expect(window.mythweave.writing.createChapter).toHaveBeenCalledWith({
         projectId: '11111111-1111-4111-8111-111111111111',
         title: 'Chapter Two',
+      }),
+    );
+  });
+
+  it('computes accessible text contrast for custom accent colors', () => {
+    expect(contrastTextForHex('#f0c060')).toBe('#14110e');
+    expect(contrastTextForHex('#1a2b4c')).toBe('#f7f5f0');
+  });
+
+  it('allows removing broken thread links directly from Continuity Inspector', async () => {
+    window.mythweave.narrative.integrity = vi.fn(async () => [
+      {
+        severity: 'warning',
+        kind: 'broken_thread_link',
+        title: 'Story-thread link is broken: Clue → Archived thread',
+        linkId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        explanation: 'One endpoint of this narrative link has been archived or removed.',
+      },
+    ]);
+    render(
+      <NarrativeStudio
+        project={{ id: '11111111-1111-4111-8111-111111111111', title: 'The Salt Archive' }}
+        initialTab="integrity"
+      />,
+    );
+    const removeBtn = await screen.findByRole('button', { name: /Remove stale link/i });
+    fireEvent.click(removeBtn);
+    await waitFor(() =>
+      expect(window.mythweave.threads.deleteLink).toHaveBeenCalledWith({
+        projectId: '11111111-1111-4111-8111-111111111111',
+        id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
       }),
     );
   });

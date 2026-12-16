@@ -1257,10 +1257,15 @@
   background: linear-gradient(135deg, #f4f4f2 50%, #2f6b64 50%);
 }
 
-.toast {
+.toast,
+.feedback-banner {
   position: fixed;
   right: 22px;
   bottom: 20px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 460px;
   background: var(--bg-surface-elevated);
   border: 1px solid var(--border-strong);
   color: var(--text-primary);
@@ -1269,6 +1274,27 @@
   font-size: var(--text-sm);
   box-shadow: var(--shadow-md);
   z-index: 30;
+}
+
+.feedback-banner.error {
+  border-color: var(--status-danger-border);
+  background: var(--status-danger-bg);
+  color: var(--status-danger);
+}
+
+.feedback-banner.notice {
+  border-color: var(--status-success-border);
+  background: var(--status-success-bg);
+  color: var(--status-success);
+}
+
+.feedback-banner button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 2px;
+  display: grid;
+  place-items: center;
 }
 
 .view-loading {

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Plus, Search, Tag, Link2, Archive, Clock3, X, Save, Trash2, RotateCcw, Pencil, FileText } from 'lucide-react';
 import Modal from './components/Modal.jsx';
 import ConfirmDialog from './components/ConfirmDialog.jsx';
+import FeedbackBanner from './components/FeedbackBanner.jsx';
 import { formatIpcError, formatLocalDateTime, humanize } from './components/formatters.js';
 
 const types = [
@@ -52,7 +53,7 @@ const fields = {
 const label = (type) => types.find(([key]) => key === type)?.[1] || type;
 const blank = (type = 'character') => ({ type, name: '', summary: '', details: {}, canonStatus: 'canon', tags: '' });
 
-export default function WorldBible({ project, initialType = 'all', archivedOnly = false, fixedType = false, initialEntityId = null }) {
+export default function WorldBible({ project, initialType = 'all', archivedOnly = false, fixedType = false, initialEntityId = null, onOpenScene = null }) {
   const [entities, setEntities] = useState([]);
   const [allEntities, setAllEntities] = useState([]);
   const [tags, setTags] = useState([]);
@@ -174,13 +175,18 @@ export default function WorldBible({ project, initialType = 'all', archivedOnly 
   async function save(e) {
     e.preventDefault();
     try {
+      const cleanedDetails = Object.fromEntries(
+        Object.entries(editing.details || {}).filter(([, val]) =>
+          Array.isArray(val) ? val.length > 0 : val !== '' && val !== null && val !== undefined,
+        ),
+      );
       const entity = await window.mythweave.entities.save({
         projectId: project.id,
         id: editing.id,
         type: editing.type,
         name: editing.name,
         summary: editing.summary || '',
-        details: editing.details || {},
+        details: cleanedDetails,
         canonStatus: editing.canonStatus || 'canon',
         tags:
           typeof editing.tags === 'string'
@@ -513,7 +519,13 @@ export default function WorldBible({ project, initialType = 'all', archivedOnly 
                       <div key={b.scene_id} className="relationship-row">
                         <b>{b.chapter_title}</b>
                         <span>·</span>
-                        <span>{b.scene_title}</span>
+                        {onOpenScene ? (
+                          <button type="button" className="relationship-target" onClick={() => onOpenScene(b.scene_id)}>
+                            {b.scene_title}
+                          </button>
+                        ) : (
+                          <span>{b.scene_title}</span>
+                        )}
                         <small>{b.occurrences} {b.occurrences === 1 ? 'reference' : 'references'} in manuscript</small>
                       </div>
                     ))}
@@ -676,14 +688,7 @@ export default function WorldBible({ project, initialType = 'all', archivedOnly 
         </section>
       </div>
 
-      {error && (
-        <div className="inline-error" role="alert">
-          <span>{error}</span>
-          <button type="button" aria-label="Dismiss error" onClick={() => setError('')}>
-            <X size={14} />
-          </button>
-        </div>
-      )}
+      <FeedbackBanner error={error} onDismissError={() => setError('')} />
 
       <Modal
         open={Boolean(editing)}

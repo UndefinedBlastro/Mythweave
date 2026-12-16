@@ -386,7 +386,7 @@ function createNarrativeService(db) {
   function addStructuralIntegrityIssues(projectId, issues) {
     const archivedRefs = db
       .prepare(
-        `SELECT r.scene_id,s.title AS scene_title,r.entity_id,e.name AS entity_name FROM scene_entity_refs r JOIN scenes s ON s.id=r.scene_id AND s.project_id=r.project_id JOIN entities e ON e.id=r.entity_id AND e.project_id=r.project_id WHERE r.project_id=? AND s.deleted_at IS NULL AND e.deleted_at IS NOT NULL`,
+        `SELECT r.scene_id,s.title AS scene_title,r.entity_id,e.name AS entity_name FROM scene_entity_refs r JOIN scenes s ON s.id=r.scene_id AND s.project_id=r.project_id JOIN chapters c ON c.id=s.chapter_id AND c.project_id=s.project_id JOIN entities e ON e.id=r.entity_id AND e.project_id=r.project_id WHERE r.project_id=? AND s.deleted_at IS NULL AND c.deleted_at IS NULL AND e.deleted_at IS NOT NULL`,
       )
       .all(projectId);
     for (const r of archivedRefs) {
@@ -403,7 +403,7 @@ function createNarrativeService(db) {
 
     const archivedSceneRefs = db
       .prepare(
-        `SELECT r.scene_id,s.title AS scene_title,r.target_scene_id,t.title AS target_title FROM scene_scene_refs r JOIN scenes s ON s.id=r.scene_id AND s.project_id=r.project_id JOIN scenes t ON t.id=r.target_scene_id AND t.project_id=r.project_id WHERE r.project_id=? AND s.deleted_at IS NULL AND t.deleted_at IS NOT NULL`,
+        `SELECT r.scene_id,s.title AS scene_title,r.target_scene_id,t.title AS target_title FROM scene_scene_refs r JOIN scenes s ON s.id=r.scene_id AND s.project_id=r.project_id JOIN chapters c ON c.id=s.chapter_id AND c.project_id=s.project_id JOIN scenes t ON t.id=r.target_scene_id AND t.project_id=r.project_id WHERE r.project_id=? AND s.deleted_at IS NULL AND c.deleted_at IS NULL AND t.deleted_at IS NOT NULL`,
       )
       .all(projectId);
     for (const r of archivedSceneRefs) {
@@ -479,6 +479,7 @@ function createNarrativeService(db) {
         severity: 'warning',
         kind: 'broken_thread_link',
         title: `Story-thread link is broken: ${l.source_title || 'Archived thread'} → ${l.target_title || 'Archived thread'}`,
+        linkId: l.id,
         threadId: l.source_thread_id,
         relatedThreadId: l.target_thread_id,
         explanation: 'One endpoint of this narrative link has been archived or removed. Restore the thread or remove the stale link.',

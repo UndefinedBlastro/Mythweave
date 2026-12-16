@@ -28,7 +28,7 @@ import {
 } from 'lucide-react';
 import Modal from './components/Modal.jsx';
 import ConfirmDialog from './components/ConfirmDialog.jsx';
-import { formatIpcError, formatLocalDate, humanize } from './components/formatters.js';
+import { contrastTextForHex, formatIpcError, formatLocalDate, humanize } from './components/formatters.js';
 
 const WorldBible = lazy(() => import('./WorldBible.jsx'));
 const GraphExplorer = lazy(() => import('./GraphExplorer.jsx'));
@@ -91,9 +91,9 @@ function readSavedTheme() {
 
 function readSoundPref() {
   try {
-    return localStorage.getItem('mythweave-click-sound') !== 'off';
+    return localStorage.getItem('mythweave-click-sound') === 'on';
   } catch {
-    return true;
+    return false;
   }
 }
 
@@ -175,6 +175,7 @@ export default function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme.palette;
     document.documentElement.style.setProperty('--custom-accent', theme.accent);
+    document.documentElement.style.setProperty('--text-on-accent', contrastTextForHex(theme.accent));
     try {
       localStorage.setItem('mythweave-palette', theme.palette);
       localStorage.setItem('mythweave-accent', theme.accent);
@@ -622,6 +623,7 @@ export default function App() {
                 initialType="character"
                 fixedType
                 initialEntityId={targetEntityId}
+                onOpenScene={(sceneId) => navigate('Chapter & Scene Editor', { sceneId })}
               />
             ) : view === 'World Bible' ? (
               <WorldBible
@@ -629,6 +631,7 @@ export default function App() {
                 project={active}
                 initialType={bibleType}
                 initialEntityId={targetEntityId}
+                onOpenScene={(sceneId) => navigate('Chapter & Scene Editor', { sceneId })}
               />
             ) : view === 'Archive' ? (
               <WorldBible key={`${active.id}-archive`} project={active} archivedOnly />

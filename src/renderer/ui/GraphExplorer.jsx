@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import cytoscape from 'cytoscape';
-import { Network, Search, Maximize2, RefreshCw, Link2, RotateCcw, ArrowUpRight, X } from 'lucide-react';
+import { Network, Search, Maximize2, RefreshCw, Link2, RotateCcw, ArrowUpRight, Trash2 } from 'lucide-react';
+import FeedbackBanner from './components/FeedbackBanner.jsx';
 import { formatIpcError, humanize } from './components/formatters.js';
 
 const palette = {
@@ -18,11 +19,11 @@ const palette = {
 function readGraphTheme() {
   const styles = getComputedStyle(document.documentElement);
   return {
-    labelBg: styles.getPropertyValue('--graph-label-bg').trim() || '#152119',
-    labelText: styles.getPropertyValue('--graph-label-text').trim() || '#ecefe6',
-    edgeLabel: styles.getPropertyValue('--graph-edge-label').trim() || '#bcc3b4',
-    edgeLine: styles.getPropertyValue('--graph-edge-line').trim() || '#5b6d5e',
-    nodeBorder: styles.getPropertyValue('--graph-node-border').trim() || '#1e2f23',
+    labelBg: styles.getPropertyValue('--graph-label-bg').trim() || '#141d18',
+    labelText: styles.getPropertyValue('--graph-label-text').trim() || '#ebeee7',
+    edgeLabel: styles.getPropertyValue('--graph-edge-label').trim() || '#b7beb0',
+    edgeLine: styles.getPropertyValue('--graph-edge-line').trim() || '#546659',
+    nodeBorder: styles.getPropertyValue('--graph-node-border').trim() || '#1d2a22',
     accent: styles.getPropertyValue('--accent').trim() || '#c58662',
   };
 }
@@ -30,16 +31,27 @@ function readGraphTheme() {
 export default function GraphExplorer({ project, onOpenEntity }) {
   const container = useRef(null);
   const cy = useRef(null);
+  const noticeTimer = useRef(null);
 
   const [nodes, setNodes] = useState([]);
   const [edges, setEdges] = useState([]);
   const [focus, setFocus] = useState(null);
   const [selected, setSelected] = useState(null);
   const [query, setQuery] = useState('');
+  const [typeFilter, setTypeFilter] = useState('all');
   const [entities, setEntities] = useState([]);
   const [connectTarget, setConnectTarget] = useState('');
   const [relation, setRelation] = useState('knows');
-  const [message, setMessage] = useState({ text: '', ok: false });
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const showNotice = useCallback((text) => {
+    setNotice(text);
+    if (noticeTimer.current) window.clearTimeout(noticeTimer.current);
+    noticeTimer.current = window.setTimeout(() => setNotice(''), 2500);
+  }, []);
+
+  useEffect(() => () => noticeTimer.current && window.clearTimeout(noticeTimer.current), []);
 
   const load = useCallback(
     async (id) => {
@@ -49,7 +61,7 @@ export default function GraphExplorer({ project, onOpenEntity }) {
         setEdges(data.edges);
         setFocus(id || null);
       } catch (e) {
-        setMessage({ text: formatIpcError(e, 'Could not load graph data.'), ok: false });
+        setError(formatIpcError(e, 'Could not load graph data.'));
       }
     },
     [project.id],
@@ -59,9 +71,19 @@ export default function GraphExplorer({ project, onOpenEntity }) {
     window.mythweave.entities
       .list({ projectId: project.id })
       .then(setEntities)
-      .catch((e) => setMessage({ text: formatIpcError(e, 'Could not load entities.'), ok: false }));
+      .catch((e) => setError(formatIpcError(e, 'Could not load entities.')));
     load();
   }, [project.id, load]);
+
+  const visibleNodes = useMemo(
+    () => (typeFilter === 'all' ? nodes : nodes.filter((n) => n.type === typeFilter || n.id === focus || n.id === selected?.id)),
+    [nodes, typeFilter, focus, selected?.id],
+  );
+
+  const visibleEdges = useMemo(() => {
+    const ids = new Set(visibleNodes.map((n) => n.id));
+    return edges.filter((e) => ids.has(e.source_id) && ids.has(e.target_id));
+  }, [edges, visibleNodes]);
 
   const applyGraphStyle = useCallback((instance) => {
     if (!instance) return;
@@ -80,7 +102,7 @@ export default function GraphExplorer({ project, onOpenEntity }) {
           'text-valign': 'bottom',
           'text-margin-y': 8,
           'text-background-color': theme.labelBg,
-          'text-background-opacity': 0.85,
+          'text-background-opacity': 0.88,
           'text-background-padding': 2,
           width: 34,
           height: 34,
@@ -125,8 +147,8 @@ export default function GraphExplorer({ project, onOpenEntity }) {
   useEffect(() => {
     if (!container.current) return undefined;
     const elements = [
-      ...nodes.map((n) => ({ data: { id: n.id, label: n.name, type: n.type, summary: n.summary } })),
-      ...edges.map((e) => ({
+      ...visibleNodes.map((n) => ({ data: { id: n.id, label: n.name, type: n.type, summary: n.summary } })),
+      ...visibleEdges.map((e) => ({
         data: { id: e.id, source: e.source_id, target: e.target_id, label: e.type, directed: e.directed },
       })),
     ];
@@ -165,11 +187,11 @@ export default function GraphExplorer({ project, onOpenEntity }) {
       instance.destroy();
       cy.current = null;
     };
-  }, [nodes, edges, applyGraphStyle]);
+  }, [visibleNodes, visibleEdges, applyGraphStyle]);
 
   const matched = useMemo(
-    () => (query.trim() ? nodes.filter((n) => n.name.toLowerCase().includes(query.toLowerCase())) : []),
-    [nodes, query],
+    () => (query.trim() ? visibleNodes.filter((n) => n.name.toLowerCase().includes(query.toLowerCase())) : []),
+    [visibleNodes, query],
   );
 
   const selectedEdges = useMemo(() => {
@@ -183,6 +205,8 @@ export default function GraphExplorer({ project, onOpenEntity }) {
           id: e.id,
           type: e.type,
           arrow: e.directed ? (e.source_id === selected.id ? '→' : '←') : '↔',
+          otherId,
+          otherNode: byId.get(otherId) || null,
           otherName: byId.get(otherId)?.name || 'Entry',
         };
       });
@@ -206,10 +230,20 @@ export default function GraphExplorer({ project, onOpenEntity }) {
         directed: true,
       });
       setConnectTarget('');
-      await load(selected.id);
-      setMessage({ text: 'Connection saved.', ok: true });
-    } catch (error) {
-      setMessage({ text: formatIpcError(error, 'Could not save connection.'), ok: false });
+      await load(focus || selected.id);
+      showNotice('Connection saved.');
+    } catch (err) {
+      setError(formatIpcError(err, 'Could not save connection.'));
+    }
+  }
+
+  async function removeConnection(id) {
+    try {
+      await window.mythweave.relationships.remove({ projectId: project.id, id });
+      await load(focus);
+      showNotice('Connection removed.');
+    } catch (err) {
+      setError(formatIpcError(err, 'Could not remove connection.'));
     }
   }
 
@@ -241,8 +275,19 @@ export default function GraphExplorer({ project, onOpenEntity }) {
             </select>
           )}
         </label>
+        <label className="select-label">
+          Type
+          <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} aria-label="Filter nodes by type">
+            <option value="all">All types</option>
+            {Object.keys(palette).map((t) => (
+              <option key={t} value={t}>
+                {humanize(t)}
+              </option>
+            ))}
+          </select>
+        </label>
         <span className="graph-scope">
-          {focus ? 'Focused neighborhood · up to 2 connections' : 'Recent entries · up to 60 nodes'}
+          {focus ? 'Focused neighborhood · up to 2 hops' : 'Recent entries · up to 60 nodes'}
         </span>
         {focus && (
           <button type="button" className="subtle-button" onClick={() => load(null)}>
@@ -267,7 +312,7 @@ export default function GraphExplorer({ project, onOpenEntity }) {
               ))}
           </div>
           <div className="cy-canvas" ref={container}>
-            {!nodes.length && (
+            {!visibleNodes.length && (
               <div className="graph-empty">
                 <Network size={24} />
                 <b>No connected world yet</b>
@@ -275,9 +320,9 @@ export default function GraphExplorer({ project, onOpenEntity }) {
               </div>
             )}
           </div>
-          <div className="graph-count">
-            {nodes.length} {nodes.length === 1 ? 'node' : 'nodes'} <span>·</span> {edges.length}{' '}
-            {edges.length === 1 ? 'connection' : 'connections'}
+          <div className="graph-count tabular">
+            {visibleNodes.length} {visibleNodes.length === 1 ? 'node' : 'nodes'} <span>·</span> {visibleEdges.length}{' '}
+            {visibleEdges.length === 1 ? 'connection' : 'connections'}
           </div>
         </div>
 
@@ -305,9 +350,22 @@ export default function GraphExplorer({ project, onOpenEntity }) {
                   <div className="graph-connections-list">
                     {selectedEdges.map((edge) => (
                       <div key={edge.id} className="graph-connection-chip">
-                        <span>
+                        <button
+                          type="button"
+                          className="graph-connection-target"
+                          onClick={() => edge.otherNode && focusNode(edge.otherNode.id)}
+                        >
                           <b>{edge.type}</b> {edge.arrow} {edge.otherName}
-                        </span>
+                        </button>
+                        <button
+                          type="button"
+                          className="relation-icon-btn danger"
+                          title="Remove connection"
+                          aria-label={`Remove ${edge.type} connection`}
+                          onClick={() => removeConnection(edge.id)}
+                        >
+                          <Trash2 size={12} />
+                        </button>
                       </div>
                     ))}
                   </div>
@@ -357,14 +415,7 @@ export default function GraphExplorer({ project, onOpenEntity }) {
         </aside>
       </div>
 
-      {message.text && (
-        <div role={message.ok ? 'status' : 'alert'} className={`graph-message ${message.ok ? 'ok' : ''}`}>
-          <span>{message.text}</span>
-          <button type="button" aria-label="Dismiss message" onClick={() => setMessage({ text: '', ok: false })}>
-            <X size={13} />
-          </button>
-        </div>
-      )}
+      <FeedbackBanner error={error} notice={notice} onDismissError={() => setError('')} />
     </div>
   );
 }

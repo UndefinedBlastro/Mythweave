@@ -41,6 +41,7 @@ import { EntityReference, SceneReference } from './ReferenceNodes.js';
 import Modal from './components/Modal.jsx';
 import ConfirmDialog from './components/ConfirmDialog.jsx';
 import PromptDialog from './components/PromptDialog.jsx';
+import FeedbackBanner from './components/FeedbackBanner.jsx';
 import { formatIpcError, formatLocalDateTime } from './components/formatters.js';
 
 const EMPTY = { type: 'doc', content: [{ type: 'paragraph' }] };
@@ -55,6 +56,24 @@ const extensions = [
 ];
 const statuses = ['idea', 'planned', 'drafting', 'revising', 'complete', 'archived'];
 const words = (s = '') => (s.trim().match(/[\p{L}\p{N}][\p{L}\p{N}'’_-]*/gu) || []).length;
+
+function collectMatches(doc, query, caseSensitive) {
+  if (!doc || !query) return [];
+  const needle = caseSensitive ? query : query.toLowerCase();
+  const matches = [];
+  doc.descendants((node, pos) => {
+    if (!node.isText || !node.text) return;
+    const haystack = caseSensitive ? node.text : node.text.toLowerCase();
+    let start = 0;
+    while (true) {
+      const index = haystack.indexOf(needle, start);
+      if (index < 0) break;
+      matches.push({ from: pos + index, to: pos + index + query.length, node });
+      start = index + query.length;
+    }
+  });
+  return matches;
+}
 
 export default function WritingStudio({ project, initialSceneId = null }) {
   const [chapters, setChapters] = useState([]);
@@ -95,6 +114,8 @@ export default function WritingStudio({ project, initialSceneId = null }) {
   const [replaceOpen, setReplaceOpen] = useState(false);
   const [findText, setFindText] = useState('');
   const [replaceText, setReplaceText] = useState('');
+  const [matchCase, setMatchCase] = useState(false);
+  const [matchCount, setMatchCount] = useState(0);
 
   const [chapterDialog, setChapterDialog] = useState(null);
   const [confirmState, setConfirmState] = useState(null);
@@ -104,19 +125,25 @@ export default function WritingStudio({ project, initialSceneId = null }) {
   const activeChapterRef = useRef('');
   const sceneStatusRef = useRef('planned');
   const revisionNoteRef = useRef('');
+  const sceneMetaRef = useRef(null);
+  const savedMetaSnapshotRef = useRef({ title: '', summary: '' });
   const dirtyRef = useRef(false);
   const recoveryPending = useRef(null);
   const recoveryRunning = useRef(null);
+  const recoveryDebounceRef = useRef(null);
   const saveTimer = useRef(null);
+  const saveQueueRef = useRef(Promise.resolve());
   const noticeTimer = useRef(null);
   const loadToken = useRef(0);
   const paused = useRef(false);
   const updateHandler = useRef(null);
   const exportWrapRef = useRef(null);
+  const findInputRef = useRef(null);
 
   activeChapterRef.current = activeChapter;
   sceneStatusRef.current = sceneStatus;
   revisionNoteRef.current = revisionNote;
+  sceneMetaRef.current = sceneMeta;
 
   const showNotice = useCallback((msg) => {
     setNotice(msg);
@@ -134,6 +161,18 @@ export default function WritingStudio({ project, initialSceneId = null }) {
     onUpdate: ({ editor: e }) => updateHandler.current?.(e),
   });
   editorRef.current = editor;
+
+  useEffect(() => {
+    if (!replaceOpen || !editor || !findText) {
+      setMatchCount(0);
+      return;
+    }
+    setMatchCount(collectMatches(editor.state.doc, findText, matchCase).length);
+  }, [replaceOpen, findText, matchCase, wordCount, editor]);
+
+  useEffect(() => {
+    if (replaceOpen) findInputRef.current?.focus();
+  }, [replaceOpen]);
 
   const loadWorkspace = useCallback(
     async (preferredChapterId = null, preferredSceneId = null) => {
@@ -155,11 +194,10 @@ export default function WritingStudio({ project, initialSceneId = null }) {
           if (target) {
             setActiveChapter(target.chapter_id);
             activeChapterRef.current = target.chapter_id;
-            const chapterScenes = allProjectScenes.filter((s) => s.chapter_id === target.chapter_id);
-            setScenes(chapterScenes);
+            setScenes(allProjectScenes.filter((s) => s.chapter_id === target.chapter_id));
             activeRef.current = target.id;
             setActiveSceneId(target.id);
-            setOpenTabs([target.id]);
+            setOpenTabs((prev) => (prev.includes(target.id) ? prev : [...prev, target.id]));
             return;
           }
         }
@@ -241,19 +279,40 @@ export default function WritingStudio({ project, initialSceneId = null }) {
     return recoveryRunning.current;
   }, []);
 
-  const saveCurrent = useCallback(
+  const performSave = useCallback(
     async (manual = false, overrides = {}) => {
       const id = activeRef.current;
       const e = editorRef.current;
       if (!id || !e) return null;
       clearTimeout(saveTimer.current);
+      clearTimeout(recoveryDebounceRef.current);
+
       const contentJson = JSON.stringify(e.getJSON());
       const nextStatus = overrides.status ?? sceneStatusRef.current;
       const nextRevision = overrides.revisionNote ?? revisionNoteRef.current;
       const chapterId = activeChapterRef.current;
+      const meta = sceneMetaRef.current;
+      const savedSnap = savedMetaSnapshotRef.current;
+
       try {
         if (recoveryPending.current || recoveryRunning.current) await stageLatest();
         setSavingState('saving');
+
+        if (
+          meta &&
+          meta.title?.trim() &&
+          (meta.title.trim() !== savedSnap.title || (meta.summary || '') !== savedSnap.summary)
+        ) {
+          await window.mythweave.writing.updateScene({
+            projectId: project.id,
+            sceneId: id,
+            title: meta.title.trim(),
+            summary: meta.summary || '',
+            status: nextStatus,
+          });
+          savedMetaSnapshotRef.current = { title: meta.title.trim(), summary: meta.summary || '' };
+        }
+
         const saved = await window.mythweave.writing.saveScene({
           projectId: project.id,
           sceneId: id,
@@ -264,6 +323,7 @@ export default function WritingStudio({ project, initialSceneId = null }) {
         });
         dirtyRef.current = false;
         setSceneMeta(saved);
+        savedMetaSnapshotRef.current = { title: saved.title, summary: saved.summary || '' };
         setWordCount(saved.word_count);
         setCharCount(saved.character_count);
         setRecovery(null);
@@ -288,23 +348,41 @@ export default function WritingStudio({ project, initialSceneId = null }) {
     [project.id, stageLatest, showNotice],
   );
 
+  const saveCurrent = useCallback(
+    (manual = false, overrides = {}) => {
+      const next = saveQueueRef.current.then(() => performSave(manual, overrides));
+      saveQueueRef.current = next.catch(() => null);
+      return next;
+    },
+    [performSave],
+  );
+
   updateHandler.current = (e) => {
     if (paused.current) return;
     const id = activeRef.current;
     if (!id) return;
-    const contentJson = JSON.stringify(e.getJSON());
     const text = e.getText();
     setWordCount(words(text));
     setCharCount(text.length);
     dirtyRef.current = true;
     setSavingState('staging');
-    recoveryPending.current = { projectId: project.id, sceneId: id, contentJson };
-    stageLatest().catch((err) => {
-      setSavingState('error');
-      setError(`Could not stage recovery text: ${formatIpcError(err)}`);
-    });
+
+    clearTimeout(recoveryDebounceRef.current);
+    recoveryDebounceRef.current = window.setTimeout(() => {
+      if (!editorRef.current || activeRef.current !== id) return;
+      recoveryPending.current = {
+        projectId: project.id,
+        sceneId: id,
+        contentJson: JSON.stringify(editorRef.current.getJSON()),
+      };
+      stageLatest().catch((err) => {
+        setSavingState('error');
+        setError(`Could not stage recovery text: ${formatIpcError(err)}`);
+      });
+    }, 250);
+
     clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(() => saveCurrent(false), 850);
+    saveTimer.current = window.setTimeout(() => saveCurrent(false), 950);
   };
 
   const activateScene = useCallback(
@@ -319,10 +397,8 @@ export default function WritingStudio({ project, initialSceneId = null }) {
           setScenes(rows);
           setActiveChapter(target.chapter_id);
           activeChapterRef.current = target.chapter_id;
-          setOpenTabs([id]);
-        } else {
-          setOpenTabs((t) => (t.includes(id) ? t : [...t, id]));
         }
+        setOpenTabs((t) => (t.includes(id) ? t : [...t, id]));
         activeRef.current = id;
         setActiveSceneId(id);
       } catch (err) {
@@ -348,6 +424,7 @@ export default function WritingStudio({ project, initialSceneId = null }) {
         });
         paused.current = false;
         setSceneMeta(scene);
+        savedMetaSnapshotRef.current = { title: scene.title, summary: scene.summary || '' };
         setWordCount(scene.word_count);
         setCharCount(scene.character_count);
         setRevisionNote(scene.revision_note);
@@ -395,6 +472,7 @@ export default function WritingStudio({ project, initialSceneId = null }) {
       window.removeEventListener('beforeunload', flush);
       document.removeEventListener('visibilitychange', visibility);
       clearTimeout(saveTimer.current);
+      clearTimeout(recoveryDebounceRef.current);
     };
   }, [project.id]);
 
@@ -439,13 +517,13 @@ export default function WritingStudio({ project, initialSceneId = null }) {
     activeRef.current = '';
     setActiveSceneId('');
     setSceneMeta(null);
-    setOpenTabs([]);
     setSelectedEntity(null);
   };
 
   const createChapter = async (e) => {
     e.preventDefault();
     try {
+      if (dirtyRef.current) await saveCurrent(false);
       const c = await window.mythweave.writing.createChapter({
         projectId: project.id,
         title: chapterTitle.trim() || `Chapter ${chapters.length + 1}`,
@@ -465,6 +543,7 @@ export default function WritingStudio({ project, initialSceneId = null }) {
     setChapterDialog(null);
     try {
       if (dialog.mode === 'create') {
+        if (dirtyRef.current) await saveCurrent(false);
         const c = await window.mythweave.writing.createChapter({ projectId: project.id, title });
         activeRef.current = '';
         setActiveSceneId('');
@@ -492,6 +571,7 @@ export default function WritingStudio({ project, initialSceneId = null }) {
       return;
     }
     try {
+      if (dirtyRef.current) await saveCurrent(false);
       const s = await window.mythweave.writing.createScene({
         projectId: project.id,
         chapterId: activeChapter,
@@ -579,6 +659,7 @@ export default function WritingStudio({ project, initialSceneId = null }) {
         editor.commands.setContent(JSON.parse(scene.content_json), { emitUpdate: false });
         paused.current = false;
         setSceneMeta(scene);
+        savedMetaSnapshotRef.current = { title: scene.title, summary: scene.summary || '' };
         setWordCount(scene.word_count);
         setCharCount(scene.character_count);
         setHistoryOpen(false);
@@ -586,12 +667,13 @@ export default function WritingStudio({ project, initialSceneId = null }) {
         showNotice('Snapshot restored.');
       } else if (action.kind === 'archiveChapter') {
         await window.mythweave.writing.archiveChapter({ projectId: project.id, id: action.id });
+        const chapterSceneIds = new Set(allScenes.filter((s) => s.chapter_id === action.id).map((s) => s.id));
+        setOpenTabs((tabs) => tabs.filter((id) => !chapterSceneIds.has(id)));
         if (activeChapterRef.current === action.id) {
           activeChapterRef.current = '';
           activeRef.current = '';
           setActiveSceneId('');
           setSceneMeta(null);
-          setOpenTabs([]);
         }
         await loadWorkspace();
         showNotice('Chapter archived.');
@@ -650,6 +732,7 @@ export default function WritingStudio({ project, initialSceneId = null }) {
 
   const exportManuscript = async (format) => {
     try {
+      if (dirtyRef.current) await saveCurrent(false);
       const result = await window.mythweave.writing.export({
         projectId: project.id,
         chapterId: exportChapter || null,
@@ -664,20 +747,9 @@ export default function WritingStudio({ project, initialSceneId = null }) {
 
   const runReplace = (all = false) => {
     if (!editor || !findText) return;
-    const tr = editor.state.tr;
-    const matches = [];
-    editor.state.doc.descendants((node, pos) => {
-      if (!node.isText) return;
-      let start = 0;
-      while (true) {
-        const index = node.text.indexOf(findText, start);
-        if (index < 0) break;
-        matches.push({ from: pos + index, to: pos + index + findText.length, node });
-        start = index + findText.length;
-        if (!all) break;
-      }
-    });
+    const matches = collectMatches(editor.state.doc, findText, matchCase);
     const items = all ? matches : matches.slice(0, 1);
+    const tr = editor.state.tr;
     for (const m of items.reverse()) {
       if (replaceText) tr.replaceWith(m.from, m.to, editor.schema.text(replaceText, m.node.marks));
       else tr.delete(m.from, m.to);
@@ -692,7 +764,7 @@ export default function WritingStudio({ project, initialSceneId = null }) {
 
   const saveStateIcon =
     savingState === 'saved' ? <CheckCircle2 size={13} /> : savingState === 'error' ? <AlertCircle size={13} /> : <Clock3 size={13} />;
-  const activeScene = scenes.find((s) => s.id === activeSceneId);
+  const activeScene = scenes.find((s) => s.id === activeSceneId) || allScenes.find((s) => s.id === activeSceneId);
   const selectedEntityFull = selectedEntity && entities.find((e) => e.id === selectedEntity.id);
   const archivedRefs = sceneMeta?.references?.filter((r) => r.archived) || [];
 
@@ -728,9 +800,9 @@ export default function WritingStudio({ project, initialSceneId = null }) {
                     className={`chapter-row ${activeChapter === c.id ? 'current' : ''}`}
                     onClick={() => pickChapter(c.id)}
                   >
-                    <span className="chapter-index">{String(i + 1).padStart(2, '0')}</span>
+                    <span className="chapter-index tabular">{String(i + 1).padStart(2, '0')}</span>
                     <span>{c.title}</span>
-                    <small>{c.word_count}</small>
+                    <small className="tabular">{c.word_count}</small>
                   </button>
                   <div className="outline-row-actions">
                     <button
@@ -762,7 +834,7 @@ export default function WritingStudio({ project, initialSceneId = null }) {
                           className={`scene-row ${activeSceneId === s.id ? 'current' : ''}`}
                           onClick={() => activateScene(s.id)}
                         >
-                          <span className="scene-mark">{j + 1}</span>
+                          <span className="scene-mark tabular">{j + 1}</span>
                           <span>{s.title}</span>
                           {s.has_recovery === 1 && <i title="Recovery draft available" />}
                         </button>
@@ -812,7 +884,7 @@ export default function WritingStudio({ project, initialSceneId = null }) {
                 <button type="submit">Set</button>
               </form>
             ) : (
-              <button type="button" onClick={() => setGoalEditing(true)}>
+              <button type="button" className="tabular" onClick={() => setGoalEditing(true)}>
                 {goal.words_written || 0} / {goal.daily_word_goal || 0}
               </button>
             )}
@@ -893,7 +965,7 @@ export default function WritingStudio({ project, initialSceneId = null }) {
         {openTabs.length > 1 && (
           <div className="editor-tabs" role="tablist" aria-label="Open scenes">
             {openTabs.map((id) => {
-              const s = scenes.find((x) => x.id === id);
+              const s = allScenes.find((x) => x.id === id);
               if (!s) return null;
               return (
                 <div key={id} className={`editor-tab ${id === activeSceneId ? 'active' : ''}`}>
@@ -1076,12 +1148,21 @@ export default function WritingStudio({ project, initialSceneId = null }) {
 
             {replaceOpen && (
               <div className="replace-bar">
-                <input value={findText} onChange={(e) => setFindText(e.target.value)} placeholder="Find text" />
+                <input ref={findInputRef} value={findText} onChange={(e) => setFindText(e.target.value)} placeholder="Find text" />
                 <input value={replaceText} onChange={(e) => setReplaceText(e.target.value)} placeholder="Replace with" />
-                <button type="button" className="subtle-button" onClick={() => runReplace(false)}>
+                <label className="checkbox-inline">
+                  <input type="checkbox" checked={matchCase} onChange={(e) => setMatchCase(e.target.checked)} />
+                  Match case
+                </label>
+                {findText && (
+                  <span className="replace-match-count">
+                    {matchCount} {matchCount === 1 ? 'match' : 'matches'}
+                  </span>
+                )}
+                <button type="button" className="subtle-button" onClick={() => runReplace(false)} disabled={!matchCount}>
                   Replace next
                 </button>
-                <button type="button" className="subtle-button" onClick={() => runReplace(true)}>
+                <button type="button" className="subtle-button" onClick={() => runReplace(true)} disabled={!matchCount}>
                   Replace all
                 </button>
                 <button type="button" className="quiet-button" aria-label="Close find and replace" onClick={() => setReplaceOpen(false)}>
@@ -1103,6 +1184,7 @@ export default function WritingStudio({ project, initialSceneId = null }) {
                         setError('Scene title cannot be empty.');
                         return;
                       }
+                      if (trimmed === savedMetaSnapshotRef.current.title) return;
                       try {
                         const updated = await window.mythweave.writing.updateScene({
                           projectId: project.id,
@@ -1112,7 +1194,9 @@ export default function WritingStudio({ project, initialSceneId = null }) {
                           status: sceneStatusRef.current,
                         });
                         setSceneMeta(updated);
+                        savedMetaSnapshotRef.current = { title: updated.title, summary: updated.summary || '' };
                         setScenes((rows) => rows.map((row) => (row.id === updated.id ? { ...row, ...updated } : row)));
+                        setAllScenes((rows) => rows.map((row) => (row.id === updated.id ? { ...row, ...updated } : row)));
                       } catch (err) {
                         setError(formatIpcError(err, 'Could not update scene title.'));
                       }
@@ -1124,15 +1208,17 @@ export default function WritingStudio({ project, initialSceneId = null }) {
                     onChange={(e) => setSceneMeta((m) => ({ ...m, summary: e.target.value }))}
                     onBlur={async () => {
                       if (!sceneMeta?.title?.trim()) return;
+                      if ((sceneMeta.summary || '') === savedMetaSnapshotRef.current.summary) return;
                       try {
                         const updated = await window.mythweave.writing.updateScene({
                           projectId: project.id,
                           sceneId: activeSceneId,
-                          title: sceneMeta.title,
+                          title: sceneMeta.title.trim(),
                           summary: sceneMeta.summary || '',
                           status: sceneStatusRef.current,
                         });
                         setSceneMeta(updated);
+                        savedMetaSnapshotRef.current = { title: updated.title, summary: updated.summary || '' };
                       } catch (err) {
                         setError(formatIpcError(err, 'Could not update scene summary.'));
                       }
@@ -1140,7 +1226,7 @@ export default function WritingStudio({ project, initialSceneId = null }) {
                     placeholder="Scene summary"
                     rows={1}
                   />
-                  <div className="scene-meta-row">
+                  <div className="scene-meta-row tabular">
                     <select
                       aria-label="Scene status"
                       value={sceneStatus}
@@ -1368,7 +1454,7 @@ export default function WritingStudio({ project, initialSceneId = null }) {
           </div>
         )}
 
-        <footer className="writing-statusbar">
+        <footer className="writing-statusbar tabular">
           <span className={`save-state ${savingState}`}>
             {saveStateIcon}
             {savingState === 'saved'
@@ -1392,19 +1478,7 @@ export default function WritingStudio({ project, initialSceneId = null }) {
         </footer>
       </main>
 
-      {error && (
-        <div role="alert" className="writer-error">
-          <span>{error}</span>
-          <button type="button" aria-label="Dismiss error" onClick={() => setError('')}>
-            <X size={13} />
-          </button>
-        </div>
-      )}
-      {notice && (
-        <div role="status" className="writer-notice">
-          {notice}
-        </div>
-      )}
+      <FeedbackBanner error={error} notice={notice} onDismissError={() => setError('')} />
 
       <Modal
         open={historyOpen}

@@ -16,9 +16,10 @@ import {
   Network,
   Pencil,
   Trash2,
-  X,
 } from 'lucide-react';
 import ConfirmDialog from './components/ConfirmDialog.jsx';
+import FeedbackBanner from './components/FeedbackBanner.jsx';
+import EntityPillPicker from './components/EntityPillPicker.jsx';
 import { formatIpcError, humanize } from './components/formatters.js';
 
 const tabs = [
@@ -70,9 +71,19 @@ const emptyClaim = {
   truthState: 'author_fact',
   timePeriod: '',
   subjectEntityId: '',
-  relatedEntityId: '',
+  relatedEntityIds: [],
   audienceEventId: '',
   audienceNote: '',
+};
+
+const emptyKnowledgeState = {
+  id: '',
+  claimId: '',
+  characterId: '',
+  state: 'knows',
+  acquiredEventId: '',
+  note: '',
+  approvedException: '',
 };
 
 const emptyThread = (type = 'clue') => ({
@@ -91,6 +102,8 @@ const emptyThread = (type = 'clue') => ({
   futureInstallment: false,
   confidence: '',
   notes: '',
+  entityIds: [],
+  preservedEventRoles: [],
 });
 
 const emptyArc = {
@@ -136,19 +149,11 @@ export default function NarrativeStudio({ project, initialTab = 'timeline', onTa
     intentional: false,
   });
   const [claimForm, setClaimForm] = useState(emptyClaim);
-  const [knowledgeForm, setKnowledgeForm] = useState({
-    claimId: '',
-    characterId: '',
-    state: 'knows',
-    acquiredEventId: '',
-    note: '',
-    approvedException: '',
-  });
+  const [knowledgeForm, setKnowledgeForm] = useState(emptyKnowledgeState);
   const [inspectChar, setInspectChar] = useState('');
   const [inspectPoint, setInspectPoint] = useState('');
   const [inspection, setInspection] = useState(null);
   const [threadForm, setThreadForm] = useState(() => emptyThread(initialTab === 'themes' ? 'theme' : initialTab === 'arcs' ? 'arc' : 'clue'));
-  const [threadRelatedEntity, setThreadRelatedEntity] = useState('');
   const [threadAdditionalEvent, setThreadAdditionalEvent] = useState('');
   const [threadEventRole, setThreadEventRole] = useState('appearance');
   const [threadLinkForm, setThreadLinkForm] = useState({
@@ -161,9 +166,12 @@ export default function NarrativeStudio({ project, initialTab = 'timeline', onTa
   const [arcForm, setArcForm] = useState(emptyArc);
   const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState('');
+  const [claimSearch, setClaimSearch] = useState('');
+  const [threadSearch, setThreadSearch] = useState('');
 
   const noticeTimerRef = useRef(null);
   const tabRefs = useRef([]);
+  const impactRef = useRef(null);
 
   const showNotice = useCallback((msg) => {
     setNotice(msg);
@@ -226,16 +234,30 @@ export default function NarrativeStudio({ project, initialTab = 'timeline', onTa
     [events, filter, search],
   );
 
+  const visibleClaims = useMemo(
+    () =>
+      claims.filter(
+        (c) =>
+          !claimSearch ||
+          `${c.subject} ${c.predicate} ${c.value} ${c.provenance}`.toLowerCase().includes(claimSearch.toLowerCase()),
+      ),
+    [claims, claimSearch],
+  );
+
   const visibleThreads = useMemo(
     () =>
-      threads.filter((t) =>
-        tab === 'themes'
-          ? ['theme', 'motif'].includes(t.type)
-          : tab === 'arcs'
-            ? t.type === 'arc'
-            : ['clue', 'mystery', 'revelation', 'payoff'].includes(t.type),
-      ),
-    [threads, tab],
+      threads.filter((t) => {
+        const matchesTab =
+          tab === 'themes'
+            ? ['theme', 'motif'].includes(t.type)
+            : tab === 'arcs'
+              ? t.type === 'arc'
+              : ['clue', 'mystery', 'revelation', 'payoff'].includes(t.type);
+        if (!matchesTab) return false;
+        if (!threadSearch) return true;
+        return `${t.title} ${t.description} ${t.intended_interpretation}`.toLowerCase().includes(threadSearch.toLowerCase());
+      }),
+    [threads, tab, threadSearch],
   );
 
   const run = (fn) => async (e) => {
@@ -307,7 +329,7 @@ export default function NarrativeStudio({ project, initialTab = 'timeline', onTa
       truthState: claimForm.truthState,
       timePeriod: claimForm.timePeriod,
       subjectEntityId: claimForm.subjectEntityId || null,
-      relatedEntityIds: claimForm.relatedEntityId ? [claimForm.relatedEntityId] : [],
+      relatedEntityIds: claimForm.relatedEntityIds,
       audienceEventId: claimForm.audienceEventId || null,
       audienceNote: claimForm.audienceNote,
     });
@@ -317,17 +339,34 @@ export default function NarrativeStudio({ project, initialTab = 'timeline', onTa
   const saveKnowledge = run(async () => {
     await window.mythweave.knowledge.saveState({
       projectId: project.id,
-      ...knowledgeForm,
+      id: knowledgeForm.id || undefined,
+      claimId: knowledgeForm.claimId,
+      characterId: knowledgeForm.characterId,
+      state: knowledgeForm.state,
       acquiredEventId: knowledgeForm.acquiredEventId || null,
+      note: knowledgeForm.note,
+      approvedException: knowledgeForm.approvedException,
     });
-    setKnowledgeForm({ ...knowledgeForm, claimId: '', note: '', approvedException: '' });
+    setKnowledgeForm(emptyKnowledgeState);
   });
 
   const saveThread = run(async () => {
-    const eventRoles = [
-      threadForm.firstAppearanceEventId ? { eventId: threadForm.firstAppearanceEventId, role: 'first_appearance' } : null,
-      threadAdditionalEvent ? { eventId: threadAdditionalEvent, role: threadEventRole } : null,
-    ].filter(Boolean);
+    const mergedRoles = new Map();
+    for (const r of threadForm.preservedEventRoles || []) {
+      mergedRoles.set(`${r.eventId}:${r.role}`, r);
+    }
+    if (threadForm.firstAppearanceEventId) {
+      mergedRoles.set(`${threadForm.firstAppearanceEventId}:first_appearance`, {
+        eventId: threadForm.firstAppearanceEventId,
+        role: 'first_appearance',
+      });
+    }
+    if (threadAdditionalEvent) {
+      mergedRoles.set(`${threadAdditionalEvent}:${threadEventRole}`, {
+        eventId: threadAdditionalEvent,
+        role: threadEventRole,
+      });
+    }
     await window.mythweave.threads.save({
       projectId: project.id,
       id: threadForm.id || undefined,
@@ -345,11 +384,10 @@ export default function NarrativeStudio({ project, initialTab = 'timeline', onTa
       futureInstallment: Boolean(threadForm.futureInstallment),
       confidence: numeric(threadForm.confidence),
       notes: threadForm.notes,
-      entityIds: threadRelatedEntity ? [threadRelatedEntity] : [],
-      eventRoles,
+      entityIds: threadForm.entityIds,
+      eventRoles: [...mergedRoles.values()],
     });
     setThreadForm(emptyThread(tab === 'themes' ? 'theme' : tab === 'arcs' ? 'arc' : 'clue'));
-    setThreadRelatedEntity('');
     setThreadAdditionalEvent('');
   });
 
@@ -399,11 +437,23 @@ export default function NarrativeStudio({ project, initialTab = 'timeline', onTa
     setImpactLoading(true);
     setImpactReport(null);
     try {
-      setImpactReport(await window.mythweave.narrative.impact({ projectId: project.id, ...target }));
+      const report = await window.mythweave.narrative.impact({ projectId: project.id, ...target });
+      setImpactReport(report);
+      window.setTimeout(() => impactRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }), 20);
     } catch (e) {
       setError(formatIpcError(e, 'Could not trace this story impact.'));
     } finally {
       setImpactLoading(false);
+    }
+  };
+
+  const removeStaleLink = async (linkId) => {
+    try {
+      await window.mythweave.threads.deleteLink({ projectId: project.id, id: linkId });
+      await load();
+      showNotice('Stale thread link removed.');
+    } catch (e) {
+      setError(formatIpcError(e, 'Could not remove stale link.'));
     }
   };
 
@@ -472,6 +522,8 @@ export default function NarrativeStudio({ project, initialTab = 'timeline', onTa
   );
 
   const editThread = (t) => {
+    const extraRoles = (t.events || []).filter((ev) => ev.role !== 'first_appearance');
+    const firstExtra = extraRoles[0];
     setThreadForm({
       id: t.id,
       type: t.type,
@@ -488,11 +540,11 @@ export default function NarrativeStudio({ project, initialTab = 'timeline', onTa
       futureInstallment: Boolean(t.future_installment),
       confidence: t.confidence ?? '',
       notes: t.notes || '',
+      entityIds: (t.entities || []).map((x) => x.entity_id),
+      preservedEventRoles: extraRoles.slice(1).map((ev) => ({ eventId: ev.event_id, role: ev.role })),
     });
-    setThreadRelatedEntity(t.entities?.[0]?.entity_id || '');
-    const extraEvent = t.events?.find((ev) => ev.role !== 'first_appearance');
-    setThreadAdditionalEvent(extraEvent?.event_id || '');
-    if (extraEvent?.role) setThreadEventRole(extraEvent.role);
+    setThreadAdditionalEvent(firstExtra?.event_id || '');
+    setThreadEventRole(firstExtra?.role || 'appearance');
   };
 
   const cardThread = (t) => (
@@ -575,11 +627,17 @@ export default function NarrativeStudio({ project, initialTab = 'timeline', onTa
               <p>{issue.explanation}</p>
             </div>
             <span>{issue.severity}</span>
-            {(issue.threadId || issue.eventId || issue.sceneId || issue.entityId) && (
-              <button type="button" className="tiny-action" disabled={impactLoading} onClick={() => traceImpact(issue)}>
-                <Network size={12} />
-                {impactLoading ? 'Tracing…' : 'Trace impact'}
+            {issue.kind === 'broken_thread_link' && issue.linkId ? (
+              <button type="button" className="tiny-action" onClick={() => removeStaleLink(issue.linkId)}>
+                <Trash2 size={12} /> Remove stale link
               </button>
+            ) : (
+              (issue.threadId || issue.eventId || issue.sceneId || issue.entityId) && (
+                <button type="button" className="tiny-action" disabled={impactLoading} onClick={() => traceImpact(issue)}>
+                  <Network size={12} />
+                  {impactLoading ? 'Tracing…' : 'Trace impact'}
+                </button>
+              )
             )}
           </article>
         ))}
@@ -590,7 +648,7 @@ export default function NarrativeStudio({ project, initialTab = 'timeline', onTa
         )}
       </div>
       {impactReport && (
-        <section className="impact-report">
+        <section className="impact-report" ref={impactRef}>
           <div className="nar-panel-heading">
             <div>
               <h3>Impact from {impactReport.root.title}</h3>
@@ -682,7 +740,7 @@ export default function NarrativeStudio({ project, initialTab = 'timeline', onTa
                       </option>
                     ))}
                   </select>
-                  <span>
+                  <span className="tabular">
                     {visibleEvents.length} {visibleEvents.length === 1 ? 'event' : 'events'}
                   </span>
                 </div>
@@ -771,7 +829,7 @@ export default function NarrativeStudio({ project, initialTab = 'timeline', onTa
                       <h2>Chronology constraints</h2>
                       <p>Record before, during, and minimum-age rules.</p>
                     </div>
-                    <span>{constraints.length} rules</span>
+                    <span className="tabular">{constraints.length} rules</span>
                   </div>
                   {constraints.map((c) => (
                     <div key={c.id} className="constraint-row">
@@ -944,33 +1002,14 @@ export default function NarrativeStudio({ project, initialTab = 'timeline', onTa
                       {entitySelect(eventForm.entityId, (e) => setEventForm({ ...eventForm, entityId: e.target.value }))}
                     </label>
                   </div>
-                  {entities.length > 0 && (
-                    <label>
-                      Participants
-                      <div className="participant-picker">
-                        {entities.slice(0, 40).map((ent) => {
-                          const selected = eventForm.participants.includes(ent.id);
-                          return (
-                            <button
-                              type="button"
-                              key={ent.id}
-                              className={`participant-pill ${selected ? 'selected' : ''}`}
-                              onClick={() =>
-                                setEventForm((prev) => ({
-                                  ...prev,
-                                  participants: selected
-                                    ? prev.participants.filter((id) => id !== ent.id)
-                                    : [...prev.participants, ent.id],
-                                }))
-                              }
-                            >
-                              {ent.name}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </label>
-                  )}
+                  <label>
+                    Participants
+                    <EntityPillPicker
+                      entities={entities}
+                      selectedIds={eventForm.participants}
+                      onChange={(participants) => setEventForm((prev) => ({ ...prev, participants }))}
+                    />
+                  </label>
                   <div className="nar-form-actions">
                     <button type="submit" className="primary-button">
                       <Plus size={14} /> {eventForm.id ? 'Update event' : 'Save event'}
@@ -995,7 +1034,10 @@ export default function NarrativeStudio({ project, initialTab = 'timeline', onTa
                   <h2>Knowledge ledger</h2>
                   <p>Track what is true, what is believed, and what the audience has been told.</p>
                 </div>
-                <span>{claims.length} claims</span>
+                <label className="module-search">
+                  <Search size={14} />
+                  <input placeholder="Search claims" value={claimSearch} onChange={(e) => setClaimSearch(e.target.value)} />
+                </label>
               </div>
               <form className="nar-form nar-form-grid" onSubmit={saveClaim}>
                 <label>
@@ -1054,10 +1096,6 @@ export default function NarrativeStudio({ project, initialTab = 'timeline', onTa
                   {entitySelect(claimForm.subjectEntityId, (e) => setClaimForm({ ...claimForm, subjectEntityId: e.target.value }))}
                 </label>
                 <label>
-                  Related entity
-                  {entitySelect(claimForm.relatedEntityId, (e) => setClaimForm({ ...claimForm, relatedEntityId: e.target.value }))}
-                </label>
-                <label>
                   First audience reveal
                   {eventSelect(claimForm.audienceEventId, (e) => setClaimForm({ ...claimForm, audienceEventId: e.target.value }))}
                 </label>
@@ -1070,13 +1108,21 @@ export default function NarrativeStudio({ project, initialTab = 'timeline', onTa
                     placeholder="When does it apply?"
                   />
                 </label>
-                <label className="span-two">
+                <label>
                   Provenance / source
                   <input
                     value={claimForm.provenance}
                     maxLength={3000}
                     onChange={(e) => setClaimForm({ ...claimForm, provenance: e.target.value })}
                     placeholder="Source, bias, or evidence"
+                  />
+                </label>
+                <label className="span-two">
+                  Related entities
+                  <EntityPillPicker
+                    entities={entities}
+                    selectedIds={claimForm.relatedEntityIds}
+                    onChange={(relatedEntityIds) => setClaimForm((prev) => ({ ...prev, relatedEntityIds }))}
                   />
                 </label>
                 <div className="nar-form-actions span-two">
@@ -1092,7 +1138,7 @@ export default function NarrativeStudio({ project, initialTab = 'timeline', onTa
               </form>
 
               <div className="claim-list">
-                {claims.map((c) => (
+                {visibleClaims.map((c) => (
                   <article className="nar-card" key={c.id}>
                     <div className="nar-card-head">
                       <span className={`thread-chip ${c.truth_state}`}>{humanize(c.truth_state)}</span>
@@ -1118,7 +1164,7 @@ export default function NarrativeStudio({ project, initialTab = 'timeline', onTa
                               truthState: c.truth_state,
                               timePeriod: c.time_period || '',
                               subjectEntityId: c.entities?.find((x) => x.role === 'subject')?.entity_id || '',
-                              relatedEntityId: c.entities?.find((x) => x.role === 'related')?.entity_id || '',
+                              relatedEntityIds: (c.entities || []).filter((x) => x.role === 'related').map((x) => x.entity_id),
                               audienceEventId: c.audience_event_id || '',
                               audienceNote: c.audience_note || '',
                             })
@@ -1166,7 +1212,7 @@ export default function NarrativeStudio({ project, initialTab = 'timeline', onTa
                     </button>
                   </article>
                 ))}
-                {!claims.length && (
+                {!visibleClaims.length && (
                   <div className="nar-empty">
                     <BookKey size={21} />
                     <b>No knowledge claims yet</b>
@@ -1206,17 +1252,38 @@ export default function NarrativeStudio({ project, initialTab = 'timeline', onTa
                       {s.approved_exception && <i>Approved exception: {s.approved_exception}</i>}
                     </div>
                     {s.id && (
-                      <button
-                        type="button"
-                        className="relation-icon-btn danger"
-                        title="Remove knowledge state"
-                        aria-label="Remove knowledge state"
-                        onClick={() =>
-                          setConfirmDelete({ kind: 'knowledgeState', id: s.id, title: `${s.character_name} — ${s.subject}` })
-                        }
-                      >
-                        <Trash2 size={12} />
-                      </button>
+                      <div className="nar-card-actions">
+                        <button
+                          type="button"
+                          className="relation-icon-btn"
+                          title="Edit knowledge state"
+                          aria-label="Edit knowledge state"
+                          onClick={() =>
+                            setKnowledgeForm({
+                              id: s.id,
+                              claimId: s.claim_id,
+                              characterId: s.character_id,
+                              state: s.state,
+                              acquiredEventId: s.acquired_event_id || '',
+                              note: s.note || '',
+                              approvedException: s.approved_exception || '',
+                            })
+                          }
+                        >
+                          <Pencil size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="relation-icon-btn danger"
+                          title="Remove knowledge state"
+                          aria-label="Remove knowledge state"
+                          onClick={() =>
+                            setConfirmDelete({ kind: 'knowledgeState', id: s.id, title: `${s.character_name} — ${s.subject}` })
+                          }
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
                     )}
                   </div>
                 ))}
@@ -1238,9 +1305,10 @@ export default function NarrativeStudio({ project, initialTab = 'timeline', onTa
               </div>
 
               <form className="nar-form knowledge-state-form" onSubmit={saveKnowledge}>
-                <h3>Record a character’s state</h3>
+                <h3>{knowledgeForm.id ? 'Edit character state' : 'Record a character’s state'}</h3>
                 <select
                   required
+                  disabled={Boolean(knowledgeForm.id)}
                   value={knowledgeForm.claimId}
                   onChange={(e) => setKnowledgeForm({ ...knowledgeForm, claimId: e.target.value })}
                   aria-label="Claim"
@@ -1252,11 +1320,22 @@ export default function NarrativeStudio({ project, initialTab = 'timeline', onTa
                     </option>
                   ))}
                 </select>
-                {entitySelect(
-                  knowledgeForm.characterId,
-                  (e) => setKnowledgeForm({ ...knowledgeForm, characterId: e.target.value }),
-                  ['character'],
-                )}
+                <select
+                  required
+                  disabled={Boolean(knowledgeForm.id)}
+                  value={knowledgeForm.characterId}
+                  onChange={(e) => setKnowledgeForm({ ...knowledgeForm, characterId: e.target.value })}
+                  aria-label="Character"
+                >
+                  <option value="">Choose a character…</option>
+                  {entities
+                    .filter((e) => e.type === 'character')
+                    .map((e) => (
+                      <option key={e.id} value={e.id}>
+                        {e.name}
+                      </option>
+                    ))}
+                </select>
                 <select
                   value={knowledgeForm.state}
                   onChange={(e) => setKnowledgeForm({ ...knowledgeForm, state: e.target.value })}
@@ -1282,9 +1361,16 @@ export default function NarrativeStudio({ project, initialTab = 'timeline', onTa
                   onChange={(e) => setKnowledgeForm({ ...knowledgeForm, approvedException: e.target.value })}
                   placeholder="Intentional exception (optional)"
                 />
-                <button type="submit" className="subtle-button">
-                  <Plus size={13} /> Save knowledge state
-                </button>
+                <div className="nar-form-actions">
+                  <button type="submit" className="subtle-button">
+                    <Plus size={13} /> {knowledgeForm.id ? 'Update knowledge state' : 'Save knowledge state'}
+                  </button>
+                  {knowledgeForm.id && (
+                    <button type="button" className="quiet-button" onClick={() => setKnowledgeForm(emptyKnowledgeState)}>
+                      Cancel
+                    </button>
+                  )}
+                </div>
               </form>
             </aside>
           </div>
@@ -1307,7 +1393,10 @@ export default function NarrativeStudio({ project, initialTab = 'timeline', onTa
                           : 'Connect thematic questions and motifs to plot threads.'}
                     </p>
                   </div>
-                  <span>{visibleThreads.length} threads</span>
+                  <label className="module-search">
+                    <Search size={14} />
+                    <input placeholder="Search threads" value={threadSearch} onChange={(e) => setThreadSearch(e.target.value)} />
+                  </label>
                 </div>
                 <div className="thread-chain">
                   {links.map((l) => (
@@ -1461,8 +1550,12 @@ export default function NarrativeStudio({ project, initialTab = 'timeline', onTa
                     </select>
                   </label>
                   <label>
-                    Related entity (optional)
-                    {entitySelect(threadRelatedEntity, (e) => setThreadRelatedEntity(e.target.value))}
+                    Related entities
+                    <EntityPillPicker
+                      entities={entities}
+                      selectedIds={threadForm.entityIds}
+                      onChange={(entityIds) => setThreadForm((prev) => ({ ...prev, entityIds }))}
+                    />
                   </label>
                   {tab === 'clues' && (
                     <>
@@ -1579,9 +1672,10 @@ export default function NarrativeStudio({ project, initialTab = 'timeline', onTa
                       <button
                         type="button"
                         className="quiet-button"
-                        onClick={() =>
-                          setThreadForm(emptyThread(tab === 'themes' ? 'theme' : tab === 'arcs' ? 'arc' : 'clue'))
-                        }
+                        onClick={() => {
+                          setThreadForm(emptyThread(tab === 'themes' ? 'theme' : tab === 'arcs' ? 'arc' : 'clue'));
+                          setThreadAdditionalEvent('');
+                        }}
                       >
                         Cancel
                       </button>
@@ -1727,19 +1821,7 @@ export default function NarrativeStudio({ project, initialTab = 'timeline', onTa
         )}
       </div>
 
-      {error && (
-        <div role="alert" className="inline-error">
-          <span>{error}</span>
-          <button type="button" aria-label="Dismiss error" onClick={() => setError('')}>
-            <X size={13} />
-          </button>
-        </div>
-      )}
-      {notice && (
-        <div role="status" className="narrative-notice">
-          {notice}
-        </div>
-      )}
+      <FeedbackBanner error={error} notice={notice} onDismissError={() => setError('')} />
 
       <ConfirmDialog
         open={Boolean(confirmDelete)}
